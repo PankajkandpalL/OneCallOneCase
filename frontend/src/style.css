@@ -1,0 +1,143 @@
+:root {
+  font: 100%/1.55 "Segoe UI", system-ui, sans-serif;
+  color: #142d27;
+  background: #edf3ee;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input, textarea, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled, select:disabled { cursor: default; opacity: .55; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #237960; outline-offset: 3px; }
+header {
+  background: #fff;
+  border-bottom: 1px solid #d6e2d9;
+}
+.header-inner {
+  max-width: 76rem;
+  min-height: 4.5rem;
+  margin: auto;
+  padding: .7rem clamp(1rem, 4vw, 3rem);
+  display: flex;
+  gap: .75rem 2rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+.brand span {
+  display: grid;
+  place-items: center;
+  background: #183e33;
+  color: #fff;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: .5rem;
+  font-size: .84rem;
+}
+nav { display: flex; gap: .3rem; flex-wrap: wrap; }
+nav a {
+  font-size: .9rem;
+  font-weight: 650;
+  text-decoration: none;
+  border-radius: .5rem;
+  padding: .4rem .75rem;
+}
+nav a[aria-current], nav a:hover { background: #dcece2; }
+main {
+  width: min(100% - 2rem, 48rem);
+  margin: auto;
+  padding: clamp(2.1rem, 6vw, 5rem) 0 4rem;
+}
+main.ward { width: min(100% - 2rem, 58rem); }
+.intro { margin: 0 0 1.6rem; }
+.section-label {
+  margin: 0 0 .6rem;
+  color: #225b49;
+  font-weight: 750;
+  font-size: .9rem;
+}
+h1 {
+  font-size: clamp(2.4rem, 7vw, 4.75rem);
+  letter-spacing: -.07em;
+  line-height: .99;
+  margin: 0;
+}
+.intro-copy { max-width: 36rem; font-size: 1.06rem; color: #425a50; }
+.card { border: 1px solid #d1e0d5; border-radius: 1rem; background: #fff; }
+.tabs { padding: .65rem; display: flex; gap: .4rem; border-bottom: 1px solid #dce7df; }
+.tabs button {
+  border: 0;
+  background: transparent;
+  font-weight: 700;
+  color: #2d4e42;
+  border-radius: .6rem;
+  padding: .65rem .9rem;
+}
+.tabs button.selected { background: #dcece2; color: #163d2f; }
+.entry, .section { padding: clamp(1rem, 4vw, 1.55rem); }
+.resident-card .section { border-top: 1px solid #dce7df; }
+.section h2 { margin: 0 0 .9rem; font-size: 1.2rem; letter-spacing: -.02em; }
+label, legend { display: block; margin: 0 0 .4rem; font-weight: 650; }
+textarea, select {
+  border: 1px solid #adbfaf;
+  border-radius: .6rem;
+  color: #142d27;
+  background: #fbfdfa;
+  padding: .65rem .75rem;
+}
+textarea { display: block; width: 100%; resize: vertical; min-height: 5rem; }
+.section > select { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .9rem 0 0; }
+.primary, .secondary, .quiet, .case-button {
+  font-weight: 650;
+  border-radius: .55rem;
+  padding: .55rem .85rem;
+  border: 1px solid transparent;
+}
+.primary { color: #fff; background: #174d3b; }
+.primary:hover:not(:disabled) { background: #0e3d2d; }
+.secondary, .case-button { color: #184b3b; background: #f4f9f5; border-color: #b7ccbf; }
+.secondary:hover:not(:disabled), .case-button:hover { background: #dfede4; }
+.quiet { background: transparent; color: #235d4b; text-decoration: underline; }
+.case-button { display: block; margin: .45rem 0; text-align: left; }
+.hint { color: #4a6257; font-size: .9rem; margin: .7rem 0 0; }
+.error, .callout {
+  margin: .8rem 0;
+  padding: .65rem .8rem;
+  background: #e9f5eb;
+  border-radius: .5rem;
+}
+.error { color: #78241a; background: #fff0ea; }
+fieldset { padding: 0; border: 0; margin: .9rem 0 0; }
+.check { display: inline-flex; align-items: center; gap: .42rem; margin: .25rem 1rem .25rem 0; font-weight: 500; }
+.check input { width: 1rem; height: 1rem; margin: 0; accent-color: #174d3b; }
+.ward-group { margin-top: .8rem; }
+.order { display: flex; justify-content: space-between; align-items: center; gap: .65rem; padding: .75rem 0; border-bottom: 1px solid #e1ebe3; }
+.order:last-of-type { border-bottom: 0; }
+.order small { display: block; color: #4a6257; font-size: .86rem; }
+.order .quiet { padding: .15rem 0; font-size: .88rem; }
+.status {
+  background: #e8eee9;
+  border-radius: 2rem;
+  color: #304d42;
+  font-size: .85rem;
+  white-space: nowrap;
+  padding: .2rem .55rem;
+}
+.status.resolved { background: #d9eee0; color: #234f35; }
+.status.in-progress { background: #fff0d4; color: #644600; }
+@media (max-width: 28rem) {
+  .header-inner { gap: .45rem; }
+  nav a { padding: .35rem .55rem; }
+  .tabs button { padding: .55rem .6rem; }
+  .ward .order { flex-wrap: wrap; }
+}
