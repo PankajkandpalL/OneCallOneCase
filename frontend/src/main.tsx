@@ -1,34 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ComplaintEditor, WardRecord, dateLabel, emptyContact, freshDraft, locationLabel, locationReady } from "./complaint";
+import type { Category, Draft, Evidence, Order, Report, Status, WardOrder } from "./complaint";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/plus-jakarta-sans";
 import "./style.css";
 
-const issues = {
-  garbage: { label: "Uncollected garbage", team: "Sanitation" },
-  drain: { label: "Blocked drain", team: "Drainage" },
-  streetlight: { label: "Broken streetlight", team: "Street Lighting" },
-};
-const issueKeys = Object.keys(issues) as Issue[];
 const statuses = ["Reported", "In progress", "Resolved"] as const;
-const sample = "Shiv Public School ke peeche kachra pada hai, naali band hai, aur streetlight nahi jal rahi.";
-
-type Issue = keyof typeof issues;
-type Status = (typeof statuses)[number];
-type Draft = { gate: 2 | 3 | null; issues: Issue[] };
-type Order = { id: number; case_id: string; issue: Issue; label: string; team: string; status: Status };
-type WardOrder = Order & { gate: 2 | 3 };
-type Report = { id: string; gate: 2 | 3; orders: Order[] };
+const teams = ["Sanitation", "Drainage", "Street Lighting"];
+const sample = "Shiv Public School ke peeche kachra pada hai, teen din se naali ka paani bahar aa raha hai, aur streetlight nahi jal rahi.";
 type Interpretation = { draft: Draft; confirm: boolean; message: string };
-type Config = { voice_input: boolean; voice_output: boolean };
-
-function freshDraft(): Draft {
-  return { gate: null, issues: [] };
-}
+type Config = { voice_input: boolean; voice_output: boolean; categories: Category[] };
+type ResidentMode = "report" | "track";
 
 async function request(path: string, options?: RequestInit) {
   const response = await fetch(path, options);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(typeof data.detail === "string" ? data.detail : "The request failed. Try again.");
+    const first = Array.isArray(data.detail) ? data.detail[0] : undefined;
+    throw new Error(typeof data.detail === "string" ? data.detail : first?.msg ?? "The request failed. Try again.");
   }
   return response;
 }
@@ -42,10 +32,6 @@ async function json<T>(path: string, method = "GET", data?: unknown): Promise<T>
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
-}
-
-function location(gate: number) {
-  return `Shiv Public School · Gate ${gate} lane`;
 }
 
 function readSaved(): string[] {
@@ -84,11 +70,17 @@ function useAudio() {
   return { play, stop };
 }
 
-function Resident() {
-  const [mode, setMode] = useState<"report" | "track">("report");
+function Resident({ mode, setMode, setNavLocked }: {
+  mode: ResidentMode; setMode: (mode: ResidentMode) => void; setNavLocked: (locked: boolean) => void;
+}) {
   const [config, setConfig] = useState<Config | null>(null);
   const [draft, setDraft] = useState<Draft>(freshDraft);
+  const [contact, setContact] = useState(emptyContact);
+  const [evidence, setEvidence] = useState<Evidence[]>([]);
+  const [declared, setDeclared] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
   const [text, setText] = useState("");
+  const [clarification, setClarification] = useState("");
   const [reply, setReply] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [otherCases, setOtherCases] = useState<Report[]>([]);
@@ -96,10 +88,12 @@ function Resident() {
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
+  const [reviewError, setReviewError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const clipLimit = useRef<number | undefined>(undefined);
   const requestId = useRef<string | null>(null);
   const audio = useAudio();
+  const ready = draft.issues.length > 0 && locationReady(draft);
 
   useEffect(() => {
     json<Config>("/api/config").then(setConfig).catch((err) => setError(message(err)));
@@ -109,10 +103,19 @@ function Resident() {
     };
   }, []);
 
-  async function run(action: () => Promise<void>) {
+  useEffect(() => {
+    audio.stop();
+    setText("");
     setError("");
+  }, [mode]);
+
+  useEffect(() => { setNavLocked(busy || recording); }, [busy, recording, setNavLocked]);
+
+  async function run(action: () => Promise<void>, review = false) {
+    setError("");
+    setReviewError("");
     setBusy(true);
-    try { await action(); } catch (err) { setError(message(err)); }
+    try { await action(); } catch (err) { (review ? setReviewError : setError)(message(err)); }
     finally { setBusy(false); }
   }
 
@@ -123,29 +126,41 @@ function Resident() {
   }
 
   async function save(value: Draft) {
+    if (!declared) throw new Error("Confirm the declaration before submitting.");
     requestId.current ??= crypto.randomUUID();
-    const created = await json<Report>("/api/cases", "POST", { ...value, id: requestId.current });
+    const created = await json<Report>("/api/cases", "POST", {
+      ...value, id: requestId.current, complainant: contact, declaration: declared, evidence,
+    });
     const ids = [...new Set([created.id, ...saved])];
     try { localStorage.setItem("one-call-cases", JSON.stringify(ids)); } catch { /* Session still holds the ID. */ }
     setSaved(ids);
     updateDraft(freshDraft());
+    setContact(emptyContact);
+    setEvidence([]);
+    setDeclared(false);
+    setShowEditor(false);
     setText("");
     setReport(created);
     setMode("track");
   }
 
-  async function applyTurn() {
-    const turn = await json<Interpretation>("/api/interpret", "POST", { transcript: text.trim(), draft });
+  async function applyTurn(input = text, fromVoice = false) {
+    const turn = await json<Interpretation>("/api/interpret", "POST", { transcript: input.trim(), draft });
+    setShowEditor(true);
     if (turn.confirm) {
-      await save(turn.draft);
+      if (declared) {
+        await save(turn.draft);
+      } else {
+        setReply("Confirm the declaration on the form before submitting.");
+      }
       return;
     }
     if (JSON.stringify(turn.draft) !== JSON.stringify(draft)) updateDraft(turn.draft);
     setReply(turn.message);
-    setText("");
+    if (fromVoice && config?.voice_output) await audio.play("/api/voice/review", turn.draft);
   }
 
-  async function lookup() {
+  async function lookup(query = text, fromVoice = false) {
     setReport(null);
     setOtherCases([]);
     const found = await Promise.all(saved.map(async (id) => {
@@ -155,20 +170,16 @@ function Resident() {
       return await response.json() as Report;
     }));
     const reports = found.filter((item): item is Report => item !== null);
-    const gate = /(?:gate|गेट)\s*(2|3|२|३|two|three|दो|तीन|do|teen)\b|(?:गेट)\s*(दो|तीन|२|३)/i.exec(text);
-    const gateToken = gate?.[1] ?? gate?.[2];
-    const selectedGate = gateToken && /2|२|two|दो|^do$/i.test(gateToken) ? 2 : gateToken ? 3 : null;
+    const selectedGate = query.trim()
+      ? (await json<Interpretation>("/api/interpret", "POST", { transcript: query.trim() })).draft.gate
+      : null;
     const matches = selectedGate ? reports.filter((item) => item.gate === selectedGate) : reports;
     if (!matches.length) throw new Error("No matching reports are saved in this browser.");
-    if (matches.length === 1) setReport(matches[0]);
+    if (matches.length === 1) {
+      setReport(matches[0]);
+      if (fromVoice && config?.voice_output) await audio.play(`/api/voice/cases/${matches[0].id}`);
+    }
     else setOtherCases(matches);
-  }
-
-  function switchMode(next: typeof mode) {
-    audio.stop();
-    setMode(next);
-    setText("");
-    setError("");
   }
 
   async function startRecording() {
@@ -198,6 +209,8 @@ function Resident() {
           const response = await request("/api/voice/transcribe", { method: "POST", body: form });
           const result = await response.json() as { text: string };
           setText(result.text);
+          if (mode === "report") await applyTurn(result.text, true);
+          else await lookup(result.text, true);
         });
       };
       mic.start();
@@ -211,78 +224,99 @@ function Resident() {
     }
   }
 
+  function toggleRecording() {
+    const mic = recorder.current;
+    if (mic?.state === "recording") {
+      mic.stop();
+    } else if (!recording) {
+      void run(startRecording);
+    }
+  }
+
   return (
-    <main>
+    <main className="resident-layout">
       <div className="intro">
-        <p className="section-label">Resident services</p>
-        <h1>One report.<br />Every issue tracked.</h1>
-        <p className="intro-copy">Report problems on the same street together and follow their progress in one place.</p>
+        <p className="section-label intake-label">Civic intake</p>
+        <h1>Report civic issues in one conversation.</h1>
+        <p className="intro-copy">Describe what’s happening on your street in Hindi or Hinglish. Review the complaint details before submitting.</p>
+        <aside className="demo-note">
+          <span className="info-icon" aria-hidden="true">i</span>
+          <div><strong>Simulated ward prototype</strong>
+            <p>Reports stay in this demo. Ward staff roles and status updates are simulated.</p></div>
+        </aside>
       </div>
       <section className="card resident-card" aria-label="Resident services">
         <div className="tabs">
           <button className={mode === "report" ? "selected" : ""} disabled={busy || recording}
-                  aria-pressed={mode === "report"} onClick={() => switchMode("report")}>Report a problem</button>
+                  aria-pressed={mode === "report"} onClick={() => setMode("report")}>Report a problem</button>
           <button className={mode === "track" ? "selected" : ""} disabled={busy || recording}
-                  aria-pressed={mode === "track"} onClick={() => switchMode("track")}>Check my report</button>
+                  aria-pressed={mode === "track"} onClick={() => setMode("track")}>Check my report</button>
         </div>
         <form className="entry" onSubmit={(event) => {
           event.preventDefault();
           void run(mode === "report" ? applyTurn : lookup);
         }}>
-          <label htmlFor="transcript">{mode === "report" ? "What needs attention?" : "Which report are you looking for?"}</label>
+          <div className="voice-panel">
+            <button type="button" className={recording ? "mic-button recording" : "mic-button"}
+                    disabled={busy || !config?.voice_input}
+                    aria-label={recording ? "Stop recording" : "Speak"}
+                    onClick={toggleRecording}>
+              {recording ? <><span className="stop-icon" aria-hidden="true" />Stop recording</>
+                : <span className="mic-icon" aria-hidden="true" />}
+            </button>
+            <div role="status"><strong>{recording ? "Listening…" : busy ? "Working…" : "Speak Hindi or Hinglish"}</strong>
+              <small>{recording ? "Tap stop when you finish speaking"
+                : config?.voice_input ? "Tap to start voice capture or type below" : "Type your report below"}</small></div>
+          </div>
+          <label htmlFor="transcript">{mode === "report" ? "Conversation transcript" : "Which report are you looking for?"}</label>
           <textarea id="transcript" rows={3} maxLength={1200} value={text}
                     onChange={(event) => setText(event.target.value)}
                     placeholder={mode === "report" ? "Describe the issue and a nearby landmark" : "School wali gali mein kya theek hua?"} />
-          <div className="actions">
+          <div className="actions capture-actions">
             <button className="primary" disabled={busy || recording || (mode === "report" && !text.trim())}>
               {mode === "report" ? "Apply to report" : "Find my report"}
             </button>
-            <button type="button" className="secondary" disabled={busy || !config?.voice_input}
-                    onClick={() => recording ? recorder.current?.stop() : void run(startRecording)}>
-              {recording ? "Stop recording" : "Speak"}
-            </button>
-            {mode === "report" && <button type="button" className="quiet" disabled={busy || recording}
+            {mode === "report" && <button type="button" className="secondary sample-button" disabled={busy || recording}
               onClick={() => setText(sample)}>Try a sample</button>}
+            {mode === "report" && !showEditor && <button type="button" className="quiet" disabled={busy || recording}
+              onClick={() => setShowEditor(true)}>Open form</button>}
           </div>
           {config && !config.voice_input && <p className="hint">ElevenLabs key not set. Type your report to continue.</p>}
-          {recording && <p role="status" className="hint">Listening. Stop when you finish speaking.</p>}
-          {busy && <p role="status" className="hint">Working…</p>}
           {error && <p className="error" role="alert">{error}</p>}
         </form>
-        {mode === "report" && <section className="section" aria-label="Review report">
-          <h2>Review your report</h2>
-          {reply && <p className="callout" role="status">{reply}</p>}
-          <label htmlFor="gate">Location</label>
-          <select id="gate" value={draft.gate ?? ""} disabled={busy || recording}
-                  onChange={(event) => updateDraft({ ...draft, gate: event.target.value ? Number(event.target.value) as Draft["gate"] : null })}>
-            <option value="">Choose a gate</option>
-            {[2, 3].map((gate) => <option key={gate} value={gate}>{location(gate)}</option>)}
-          </select>
-          <fieldset disabled={busy || recording}>
-            <legend>Issues to report</legend>
-            {issueKeys.map((issue) => <label className="check" key={issue}>
-              <input type="checkbox" checked={draft.issues.includes(issue)}
-                     onChange={(event) => updateDraft({
-                       ...draft,
-                       issues: event.target.checked ? [...draft.issues, issue] : draft.issues.filter((item) => item !== issue),
-                     })} />
-              {issues[issue].label}
-            </label>)}
-          </fieldset>
-          <div className="actions">
-            <button className="primary" disabled={busy || recording || !draft.gate || !draft.issues.length}
-                    onClick={() => void run(() => save(draft))}>Confirm and submit</button>
-            {config?.voice_output && <button className="secondary" disabled={busy || recording || !draft.issues.length}
-              onClick={() => void run(() => audio.play("/api/voice/review", draft))}>Listen to summary</button>}
-          </div>
-        </section>}
+        {mode === "report" && (draft.issues.length > 0 || reply) && <div className="capture-results">
+          {draft.issues.length > 0 && <>
+            <p className="section-label">Detected issues ({draft.issues.length})</p>
+            <ul className="detected-issues">{draft.issues.map((key) => <li key={key}>
+              {config?.categories.find((category) => category.key === key)?.name ?? key}
+            </li>)}</ul>
+          </>}
+          {reply && (!ready && draft.issues.length > 0
+            ? <form className="clarification" onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => {
+                await applyTurn(clarification);
+                setClarification("");
+              });
+            }}>
+              <span className="clarification-label">Clarification needed</span>
+              <p role="status">{reply}</p>
+              <label htmlFor="clarification">Confirm exact lane or gate</label>
+              <div className="clarification-input">
+                <input id="clarification" value={clarification} maxLength={1200}
+                  placeholder="For example, Gate 3 ke peeche"
+                  onChange={(event) => setClarification(event.target.value)} />
+                <button type="submit" className="secondary" disabled={busy || recording || !clarification.trim()}>Apply</button>
+              </div>
+            </form> : <p className="callout" role="status">{reply}</p>)}
+        </div>}
         {mode === "track" && otherCases.length > 0 && <section className="section">
           <h2>Choose a saved report</h2>
           {otherCases.map((item) => <button className="case-button" key={item.id}
-            onClick={() => { setReport(item); setOtherCases([]); }}>{location(item.gate)} · {item.id.slice(0, 8)}</button>)}
+            onClick={() => { setReport(item); setOtherCases([]); }}>{locationLabel(item.gate, item.location)} · {dateLabel(item.created_at)} · {item.id.slice(0, 8)}</button>)}
         </section>}
         {mode === "track" && report && <section className="section">
-          <h2>{location(report.gate)}</h2>
+          <h2>{locationLabel(report.gate, report.location)}</h2>
           <p className="hint">Case {report.id.slice(0, 8)} · {report.orders.every((item) => item.status === "Resolved") ? "Resolved" : "Open"}</p>
           {report.orders.map((order) => <div className="order" key={order.id}>
             <div><strong>{order.label}</strong><small>{order.team}</small></div>
@@ -298,6 +332,24 @@ function Resident() {
           </div>
         </section>}
       </section>
+      {mode === "report" && showEditor && <section className="card section resident-review" aria-label="Review report">
+        <div className="review-heading">
+          <div><p className="section-label">Structured municipal complaint</p>
+            <h2>Review &amp; complete your report</h2></div>
+          {config?.voice_output && <button className="secondary" disabled={busy || recording || !draft.issues.length}
+            onClick={() => void run(() => audio.play("/api/voice/review", draft), true)}>Listen to summary</button>}
+        </div>
+        <ComplaintEditor draft={draft} onDraft={updateDraft} categories={config?.categories ?? []}
+          contact={contact} onContact={(value) => { requestId.current = null; setContact(value); }}
+          evidence={evidence} onEvidence={(value) => { requestId.current = null; setEvidence(value); }}
+          declared={declared} onDeclaration={(value) => { requestId.current = null; setDeclared(value); }}
+          disabled={busy || recording} />
+        {reviewError && <p className="error" role="alert">{reviewError}</p>}
+        <div className="actions review-actions">
+          <button className="primary" disabled={busy || recording || !ready || !declared}
+                  onClick={() => void run(() => save(draft), true)}>Review and confirm</button>
+        </div>
+      </section>}
     </main>
   );
 }
@@ -307,11 +359,22 @@ function Ward() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [caseFilter, setCaseFilter] = useState("");
+  const [selected, setSelected] = useState<{ report: Report; issue: string } | null>(null);
 
   async function refresh() {
     setBusy(true);
     setError("");
-    try { setOrders(await json<WardOrder[]>("/api/ward/orders")); }
+    try {
+      const updated = await json<WardOrder[]>("/api/ward/orders");
+      setOrders(updated);
+      const preferred = updated.find((order) => order.case_id === selected?.report.id && order.issue === selected.issue)
+        ?? teams.map((team) => updated.find((order) => order.team === team)).find(Boolean);
+      if (preferred) {
+        setSelected({ report: await json<Report>(`/api/cases/${preferred.case_id}`), issue: preferred.issue });
+      } else {
+        setSelected(null);
+      }
+    }
     catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
@@ -324,55 +387,91 @@ function Ward() {
     try {
       const saved = await json<Order>(`/api/ward/orders/${order.id}`, "PATCH", { status });
       setOrders((items) => items.map((item) => item.id === order.id ? { ...item, ...saved } : item));
+      setSelected((value) => value?.report.id === order.case_id ? {
+        ...value, report: { ...value.report, orders: value.report.orders.map((item) => item.id === saved.id ? saved : item) },
+      } : value);
     } catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function openOrder(order: WardOrder) {
+    setBusy(true);
+    setError("");
+    try { setSelected({ report: await json<Report>(`/api/cases/${order.case_id}`), issue: order.issue }); }
+    catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
 
   const visible = caseFilter ? orders.filter((order) => order.case_id === caseFilter) : orders;
   return <main className="ward">
-    <div className="intro">
-      <p className="section-label">Simulated ward operations</p>
-      <h1>Ward dashboard</h1>
-      <p className="intro-copy">Review incoming work orders and update what residents hear when they check their report.</p>
-      <div className="actions">
-        <button className="secondary" disabled={busy} onClick={() => void refresh()}>Refresh orders</button>
-        {caseFilter && <button className="secondary" onClick={() => setCaseFilter("")}>Show all cases</button>}
+    <div className="ward-top">
+      <div className="intro">
+        <p className="section-label">Simulated ward operations</p>
+        <h1>Ward dashboard</h1>
+        <p className="intro-copy">Review simulated municipal complaints.</p>
       </div>
+      <div className="count-grid" aria-label="Work order counts">
+        {statuses.map((status) => <div className="card count" key={status}>
+          <span>{status}</span><strong>{orders.filter((order) => order.status === status).length}</strong>
+        </div>)}
+      </div>
+    </div>
+    <div className="actions ward-actions">
+      <button className="quiet" disabled={busy} onClick={() => void refresh()}>Refresh orders</button>
+      {caseFilter && <button className="quiet" onClick={() => setCaseFilter("")}>Show all cases</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {busy && !orders.length && <p role="status">Loading work orders…</p>}
     {!busy && !orders.length && <p className="callout">No work orders yet. Submit a report from the resident screen to see it here.</p>}
-    {issueKeys.map((issue) => {
-      const group = visible.filter((item) => item.issue === issue);
-      return group.length ? <section className="card section ward-group" key={issue}>
-        <h2>{issues[issue].team}</h2>
-        {group.map((order) => <div className="order" key={order.id}>
-          <div>
-            <strong>{order.label}</strong>
-            <small>{location(order.gate)}</small>
-            <button className="quiet" onClick={() => setCaseFilter(order.case_id)}>Case {order.case_id.slice(0, 8)}</button>
+    <div className="ward-grid">
+      <div>
+      {teams.map((team) => {
+      const group = visible.filter((item) => item.team === team);
+      return group.length ? <section className="ward-group" key={team}>
+        <div className="team-heading"><h2>{team}</h2><span>{group.length} {group.length === 1 ? "order" : "orders"}</span></div>
+        {group.map((order) => <div key={order.id} className={`card work-card${selected?.report.id === order.case_id && selected.issue === order.issue ? " active" : ""}`}>
+          <div className="work-top">
+            <button className="case-tag" disabled={busy} aria-label={`Filter case ${order.case_id.slice(0, 8)}`}
+              onClick={() => { setCaseFilter(order.case_id); void openOrder(order); }}>{order.case_id.slice(0, 8)}</button>
+            <select aria-label={`Status for order ${order.id}`} disabled={busy} value={order.status}
+                    onChange={(event) => void update(order, event.target.value as Status)}>
+              {statuses.map((status) => <option key={status}>{status}</option>)}
+            </select>
           </div>
-          <select aria-label={`Status for order ${order.id}`} disabled={busy} value={order.status}
-                  onChange={(event) => void update(order, event.target.value as Status)}>
-            {statuses.map((status) => <option key={status}>{status}</option>)}
-          </select>
+          <button className="work-title" disabled={busy} onClick={() => void openOrder(order)}>{order.details.title}</button>
+          <p className="work-location">{locationLabel(order.gate, order.location)}</p>
         </div>)}
       </section> : null;
-    })}
+      })}
+      </div>
+      {selected ? <WardRecord report={selected.report} issue={selected.issue} />
+        : orders.length > 0 ? <aside className="card section"><h2>Complaint details</h2>
+          <p className="hint">Select a work order to view its municipal complaint record.</p></aside> : null}
+    </div>
   </main>;
 }
 
 function App() {
   const ward = window.location.pathname === "/ward";
+  const [mode, setMode] = useState<ResidentMode>("report");
+  const [navLocked, setNavLocked] = useState(false);
   return <>
     <header><div className="header-inner">
-      <a href="/" className="brand"><span aria-hidden="true">OC</span>One Call, One Case</a>
+      <div className="brand-group"><a href="/" className="brand"><span aria-hidden="true"><i className="mic-icon" /></span>One Call, One Case</a>
+        <small>Resident portal</small></div>
       <nav aria-label="Views">
-        <a href="/" aria-current={ward ? undefined : "page"}>Resident</a>
-        <a href="/ward" aria-current={ward ? "page" : undefined}>Ward dashboard</a>
+        {ward ? <><a href="/">Resident</a><a href="/ward" aria-current="page">Ward dashboard</a></> : <>
+          <button type="button" aria-current={mode === "report" ? "page" : undefined}
+            disabled={navLocked} onClick={() => setMode("report")}>Report issue</button>
+          <button type="button" aria-current={mode === "track" ? "page" : undefined}
+            disabled={navLocked} onClick={() => setMode("track")}>Track case</button>
+          <a href="/ward">Ward updates</a>
+        </>}
       </nav>
     </div></header>
-    {ward ? <Ward /> : <Resident />}
+    {ward ? <Ward /> : <Resident mode={mode} setMode={setMode} setNavLocked={setNavLocked} />}
+    <footer><div className="footer-inner"><span>One Call, One Case · Simulated ward prototype</span>
+      <span>Civic Services</span></div></footer>
   </>;
 }
 

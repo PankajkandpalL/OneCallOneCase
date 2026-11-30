@@ -3,17 +3,24 @@ import os
 from pathlib import Path
 import shutil
 from uuid import UUID
+from urllib.parse import quote
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from .domain import Draft, InterpretationRequest, SPOKEN_STATUSES, Status, interpret, spoken_draft
+from .catalog import public_catalog
+from .domain import (
+    MAX_EVIDENCE_BYTES, Complainant, Draft, Evidence, InterpretationRequest,
+    Status, interpret, location_ready, spoken_draft, spoken_status,
+)
 from .store import Store
 from .voice import MAX_AUDIO_BYTES, credentials, speak, transcribe
 
 ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env", override=False)
 DIST = ROOT / "frontend" / "dist"
 store = Store(Path(os.getenv("CASE_DB_PATH", str(ROOT / "data" / "cases.sqlite3"))))
 
@@ -29,6 +36,9 @@ app = FastAPI(title="One Call, One Case", lifespan=lifespan)
 
 class CaseRequest(Draft):
     id: UUID
+    complainant: Complainant = Field(default_factory=Complainant)
+    declaration: bool = False
+    evidence: list[Evidence] = Field(default_factory=list, max_length=4)
 
 
 class StatusUpdate(BaseModel):
@@ -40,6 +50,7 @@ def config():
     return {
         "voice_input": bool(credentials()),
         "voice_output": bool(credentials() or shutil.which("espeak-ng")),
+        "categories": public_catalog(),
     }
 
 
@@ -50,10 +61,18 @@ def interpret_turn(request: InterpretationRequest):
 
 @app.post("/api/cases", status_code=201)
 def create_case(request: CaseRequest):
-    if not request.gate or not request.issues:
+    if not location_ready(request) or not request.issues:
         raise HTTPException(422, "Choose a location and at least one issue before submitting.")
+    if not request.declaration:
+        raise HTTPException(422, "Confirm the declaration before submitting.")
     try:
-        return store.save(request.id, request)
+        evidence = [(item.name, item.media_type, item.decode()) for item in request.evidence]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if sum(len(item[2]) for item in evidence) > MAX_EVIDENCE_BYTES:
+        raise HTTPException(413, "Keep all attachments under 10 MB in total.")
+    try:
+        return store.save(request, evidence)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -68,6 +87,19 @@ def require_case(case_id: UUID):
 @app.get("/api/cases/{case_id}")
 def get_case(case_id: UUID):
     return require_case(case_id)
+
+
+@app.get("/api/cases/{case_id}/evidence/{attachment_id}")
+def get_evidence(case_id: UUID, attachment_id: int):
+    attachment = store.evidence(case_id, attachment_id)
+    if attachment is None:
+        raise HTTPException(404, "Attachment not found.")
+    filename = quote(attachment["name"], safe="")
+    return Response(attachment["payload"], media_type=attachment["media_type"], headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    })
 
 
 @app.get("/api/ward/orders")
@@ -109,7 +141,7 @@ async def voice_review(draft: Draft):
 @app.get("/api/voice/cases/{case_id}")
 async def voice_status(case_id: UUID):
     report = require_case(case_id)
-    summary = " ".join(SPOKEN_STATUSES[order["issue"]][order["status"]] for order in report["orders"])
+    summary = " ".join(spoken_status(order) for order in report["orders"])
     return await spoken_reply(summary)
 
 
