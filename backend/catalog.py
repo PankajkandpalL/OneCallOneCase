@@ -31,6 +31,7 @@ CATEGORIES = {
     "urination": Category("Public urination spot", "Sanitation", "सार्वजनिक पेशाब स्थल", 27),
     "dirty_spot": Category("Dirty public spot", "Sanitation", "गंदा सार्वजनिक स्थल", 28),
     "unsafe_manhole": Category("Unsafe manhole entry", "Drainage", "असुरक्षित मैनहोल प्रवेश", 29),
+    "drain_debris": Category("Garbage in drain", "Drainage", "नाली में कूड़ा"),
     "drain": Category("Blocked drain", "Drainage", "बंद नाली"),
     "streetlight": Category("Broken streetlight", "Street Lighting", "खराब स्ट्रीट लाइट"),
 }

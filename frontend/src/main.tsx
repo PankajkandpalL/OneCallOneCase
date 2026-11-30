@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ComplaintEditor, WardRecord, dateLabel, emptyContact, freshDraft, locationLabel, locationReady } from "./complaint";
 import type { Category, Draft, Evidence, Order, Report, Status, WardOrder } from "./complaint";
+import { currentPosition, mergeLocationHints } from "./location";
+import type { LocationHints, LocationLookup } from "./location";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./style.css";
@@ -9,8 +11,11 @@ import "./style.css";
 const statuses = ["Reported", "In progress", "Resolved"] as const;
 const teams = ["Sanitation", "Drainage", "Street Lighting"];
 const sample = "Shiv Public School ke peeche kachra pada hai, teen din se naali ka paani bahar aa raha hai, aur streetlight nahi jal rahi.";
-type Interpretation = { draft: Draft; confirm: boolean; message: string };
-type Config = { voice_input: boolean; voice_output: boolean; categories: Category[] };
+type Interpretation = { draft: Draft; confirm: boolean; message: string; repeat: boolean };
+type Config = {
+  voice_input: boolean; voice_output: boolean; categories: Category[];
+  address_lookup: boolean; ward_lookup: boolean;
+};
 type ResidentMode = "report" | "track";
 
 async function request(path: string, options?: RequestInit) {
@@ -51,7 +56,7 @@ function useAudio() {
     active.current = null;
   }
   useEffect(() => stop, []);
-  async function play(path: string, draft?: Draft) {
+  async function play(path: string, draft?: Draft & { repeat?: boolean }) {
     stop();
     const response = await request(path, draft ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft),
@@ -87,11 +92,14 @@ function Resident({ mode, setMode, setNavLocked }: {
   const [saved, setSaved] = useState(readSaved);
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationNotice, setLocationNotice] = useState("");
   const [error, setError] = useState("");
   const [reviewError, setReviewError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const clipLimit = useRef<number | undefined>(undefined);
   const requestId = useRef<string | null>(null);
+  const locationHints = useRef<LocationHints>({});
   const audio = useAudio();
   const ready = draft.issues.length > 0 && locationReady(draft);
 
@@ -119,10 +127,50 @@ function Resident({ mode, setMode, setNavLocked }: {
     finally { setBusy(false); }
   }
 
-  function updateDraft(value: Draft) {
+  function updateDraft(value: Draft, fromLocationCapture = false) {
     requestId.current = null;
+    if (!fromLocationCapture && (value.location.latitude !== draft.location.latitude
+      || value.location.longitude !== draft.location.longitude)) {
+      value = { ...value, location: mergeLocationHints(value.location, locationHints.current).location };
+      locationHints.current = {};
+      setLocationNotice("");
+    }
     setDraft(value);
     setReply("");
+  }
+
+  async function captureLocation() {
+    audio.stop();
+    setLocating(true);
+    setLocationNotice("");
+    try {
+      const { latitude, longitude, accuracy } = await currentPosition();
+      let lookup: LocationLookup | undefined;
+      let lookupFailed = false;
+      if (config?.address_lookup || config?.ward_lookup) {
+        try {
+          lookup = await json<LocationLookup>("/api/location/lookup", "POST", {
+            latitude, longitude, look_up_address: config.address_lookup,
+          });
+        } catch {
+          lookupFailed = Boolean(config.address_lookup);
+        }
+      }
+      const { location, applied } = mergeLocationHints(
+        { ...draft.location, latitude, longitude }, locationHints.current, lookup,
+      );
+      locationHints.current = applied;
+      updateDraft({ ...draft, location }, true);
+      const captured = `Coordinates filled (about ±${Math.round(accuracy)} m).`;
+      const next = lookupFailed || lookup?.address_unavailable
+        ? "Address lookup was unavailable. You can enter the address below."
+        : "Review the issue location before submitting.";
+      setLocationNotice(`${captured} ${next}`);
+    } catch (err) {
+      setLocationNotice(message(err));
+    } finally {
+      setLocating(false);
+    }
   }
 
   async function save(value: Draft) {
@@ -157,7 +205,9 @@ function Resident({ mode, setMode, setNavLocked }: {
     }
     if (JSON.stringify(turn.draft) !== JSON.stringify(draft)) updateDraft(turn.draft);
     setReply(turn.message);
-    if (fromVoice && config?.voice_output) await audio.play("/api/voice/review", turn.draft);
+    if (fromVoice && config?.voice_output) {
+      await audio.play("/api/voice/review", { ...turn.draft, repeat: turn.repeat });
+    }
   }
 
   async function lookup(query = text, fromVoice = false) {
@@ -239,11 +289,6 @@ function Resident({ mode, setMode, setNavLocked }: {
         <p className="section-label intake-label">Civic intake</p>
         <h1>Report civic issues in one conversation.</h1>
         <p className="intro-copy">Describe what’s happening on your street in Hindi or Hinglish. Review the complaint details before submitting.</p>
-        <aside className="demo-note">
-          <span className="info-icon" aria-hidden="true">i</span>
-          <div><strong>Simulated ward prototype</strong>
-            <p>Reports stay in this demo. Ward staff roles and status updates are simulated.</p></div>
-        </aside>
       </div>
       <section className="card resident-card" aria-label="Resident services">
         <div className="tabs">
@@ -304,7 +349,8 @@ function Resident({ mode, setMode, setNavLocked }: {
               <label htmlFor="clarification">Confirm exact lane or gate</label>
               <div className="clarification-input">
                 <input id="clarification" value={clarification} maxLength={1200}
-                  placeholder="For example, Gate 3 ke peeche"
+                  placeholder={draft.location.landmark && draft.location.landmark !== "Shiv Public School"
+                    ? "For example, saamne wali gali" : "For example, Gate 3 ke peeche"}
                   onChange={(event) => setClarification(event.target.value)} />
                 <button type="submit" className="secondary" disabled={busy || recording || !clarification.trim()}>Apply</button>
               </div>
@@ -343,6 +389,8 @@ function Resident({ mode, setMode, setNavLocked }: {
           contact={contact} onContact={(value) => { requestId.current = null; setContact(value); }}
           evidence={evidence} onEvidence={(value) => { requestId.current = null; setEvidence(value); }}
           declared={declared} onDeclaration={(value) => { requestId.current = null; setDeclared(value); }}
+          locating={locating} locationNotice={locationNotice}
+          addressLookup={Boolean(config?.address_lookup)} onLocate={() => void run(captureLocation, true)}
           disabled={busy || recording} />
         {reviewError && <p className="error" role="alert">{reviewError}</p>}
         <div className="actions review-actions">
@@ -470,7 +518,7 @@ function App() {
       </nav>
     </div></header>
     {ward ? <Ward /> : <Resident mode={mode} setMode={setMode} setNavLocked={setNavLocked} />}
-    <footer><div className="footer-inner"><span>One Call, One Case · Simulated ward prototype</span>
+    <footer><div className="footer-inner"><span>One Call, One Case</span>
       <span>Civic Services</span></div></footer>
   </>;
 }

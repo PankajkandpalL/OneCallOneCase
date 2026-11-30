@@ -5,7 +5,7 @@ import sqlite3
 from uuid import UUID
 
 from .catalog import CATEGORIES
-from .domain import Details
+from .domain import Details, Location
 
 
 class Store:
@@ -102,6 +102,7 @@ class Store:
                 old = db.execute(
                     "SELECT name, media_type, payload FROM evidence WHERE case_id = ? ORDER BY id", (key,)
                 ).fetchall()
+                case["location"] = Location.model_validate(case.get("location", {})).model_dump()
                 if (case["gate"] != request.gate
                     or any(case.get(field) != value for field, value in profile.items())
                     or {order["issue"]: order["details"] for order in case["orders"]} != wanted

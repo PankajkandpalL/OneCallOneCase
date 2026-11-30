@@ -7,6 +7,7 @@ services:
       CASE_DB_PATH: /data/cases.sqlite3
       ELEVENLABS_API_KEY: "${ELEVENLABS_API_KEY:-}"
       ELEVENLABS_VOICE_ID: "${ELEVENLABS_VOICE_ID:-JBFqnCBsd6RMkjVDRZzb}"
+      GEOAPIFY_API_KEY: "${GEOAPIFY_API_KEY:-}"
     volumes:
       - cases:/data
 

@@ -16,6 +16,7 @@ from .domain import (
     MAX_EVIDENCE_BYTES, Complainant, Draft, Evidence, InterpretationRequest,
     Status, interpret, location_ready, spoken_draft, spoken_status,
 )
+from .location import WARD_FILE, LocationLookup, geocoding_key, lookup_location, ward_boundaries
 from .store import Store
 from .voice import MAX_AUDIO_BYTES, credentials, speak, transcribe
 
@@ -45,13 +46,24 @@ class StatusUpdate(BaseModel):
     status: Status
 
 
+class VoiceReview(Draft):
+    repeat: bool = False
+
+
 @app.get("/api/config")
 def config():
     return {
         "voice_input": bool(credentials()),
         "voice_output": bool(credentials() or shutil.which("espeak-ng")),
+        "address_lookup": bool(geocoding_key()),
+        "ward_lookup": bool(ward_boundaries(WARD_FILE)),
         "categories": public_catalog(),
     }
+
+
+@app.post("/api/location/lookup")
+async def location_lookup(request: LocationLookup):
+    return await lookup_location(request)
 
 
 @app.post("/api/interpret")
@@ -134,8 +146,8 @@ async def spoken_reply(text: str):
 
 
 @app.post("/api/voice/review")
-async def voice_review(draft: Draft):
-    return await spoken_reply(spoken_draft(draft))
+async def voice_review(draft: VoiceReview):
+    return await spoken_reply(spoken_draft(draft, repeat=draft.repeat))
 
 
 @app.get("/api/voice/cases/{case_id}")

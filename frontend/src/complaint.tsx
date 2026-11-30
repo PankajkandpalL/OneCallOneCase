@@ -5,6 +5,7 @@ export type Status = "Reported" | "In progress" | "Resolved";
 export type Location = {
   city: string; ward: string; locality: string; street: string; landmark: string; pin: string;
   latitude: number | null; longitude: number | null;
+  address_from_lookup: boolean; address_attribution: string;
 };
 export type Complainant = { full_name: string; mobile: string; email: string };
 export type Details = { title: string; description: string; duration: string; impact: string; requested_action: string };
@@ -24,6 +25,7 @@ export type Report = {
 export const emptyContact: Complainant = { full_name: "", mobile: "", email: "" };
 const emptyLocation: Location = {
   city: "", ward: "", locality: "", street: "", landmark: "", pin: "", latitude: null, longitude: null,
+  address_from_lookup: false, address_attribution: "",
 };
 const emptyDetails: Details = { title: "", description: "", duration: "", impact: "", requested_action: "" };
 const evidenceTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
@@ -78,6 +80,7 @@ type EditorProps = {
   contact: Complainant; onContact: (contact: Complainant) => void;
   evidence: Evidence[]; onEvidence: (evidence: Evidence[]) => void;
   declared: boolean; onDeclaration: (declared: boolean) => void; disabled: boolean;
+  locating: boolean; locationNotice: string; onLocate: () => void; addressLookup: boolean;
 };
 
 function readFile(file: File): Promise<Evidence> {
@@ -141,6 +144,17 @@ export function ComplaintEditor(props: EditorProps) {
     </div>
     <div className="editor-group">
       <h3>Location</h3>
+      <div className="location-capture">
+        <div>
+          <strong>Are you at the issue location now?</strong>
+          <p className="hint">Use your device’s location here, or enter the affected lane below.</p>
+          {props.addressLookup && <p className="hint">Coordinates are sent to Geoapify to suggest address fields.</p>}
+        </div>
+        <button type="button" className="secondary" onClick={props.onLocate}>
+          {props.locating ? "Getting location…" : "Use my current location"}
+        </button>
+      </div>
+      {props.locationNotice && <p className="hint location-notice" role="status">{props.locationNotice}</p>}
       <div className="field-grid">
         {locationFields.map(([key, label, maxLength]) => <Field key={key} label={label}
           value={draft.location[key]} maxLength={maxLength}
@@ -153,6 +167,7 @@ export function ComplaintEditor(props: EditorProps) {
           value={draft.location[key] ?? ""}
           onChange={(value) => props.onDraft({ ...draft, location: { ...draft.location, [key]: value ? Number(value) : null } })} />)}
       </div>
+      <LocationAttribution location={draft.location} />
     </div>
     <div className="editor-group">
       <h3>Issue details</h3>
@@ -229,6 +244,12 @@ function Fields({ values }: { values: [string, string | number | null | undefine
   </div>)}</dl>;
 }
 
+function LocationAttribution({ location }: { location: Partial<Location> }) {
+  if (!location.address_from_lookup) return null;
+  return <p className="hint">Address lookup by <a href="https://www.geoapify.com/">Geoapify</a>
+    {location.address_attribution ? ` · ${location.address_attribution}` : ""}</p>;
+}
+
 export function WardRecord({ report, issue }: { report: Report; issue: string }) {
   const order = report.orders.find((item) => item.issue === issue);
   if (!order) return null;
@@ -255,6 +276,7 @@ export function WardRecord({ report, issue }: { report: Report; issue: string })
         <h3>Location</h3>
         <Fields values={[...locationFields.map(([key, label]): [string, string | undefined] => [label, report.location[key]]),
           ["Gate number", report.gate], ["GPS latitude", report.location.latitude], ["GPS longitude", report.location.longitude]]} />
+        <LocationAttribution location={report.location} />
       </section>
       <section className="record-group record-issue">
         <h3>Issue details</h3>
